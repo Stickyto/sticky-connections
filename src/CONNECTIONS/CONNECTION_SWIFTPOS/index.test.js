@@ -129,9 +129,74 @@ it('supports a single answer and carries through the quantity and option price d
   item.questions[0].options[0].delta = 150
   const payload = await submit()
   expect(payload.items).toEqual([
-    { menuItemID: 2481, parentID: -1, price: 25.95, quantity: 2 },
+    { menuItemID: 2481, parentID: -1, price: 24.45, quantity: 2 },
     { menuItemID: 556190, parentID: -1, price: 1.5, quantity: 2 }
   ])
+})
+
+it('balances the reported three-panini order without charging for fries twice', async () => {
+  container.payment.total = 4970
+  container.customData.cart = [
+    { productTheirId: '551997', productPrice: 370, quantity: 3, questions: [] },
+    { productTheirId: '543106', productPrice: 950, quantity: 1, questions: [] },
+    {
+      productTheirId: '554633', productPrice: 970, quantity: 3,
+      questions: [{
+        type: 'option',
+        options: [
+          { name: 'No fries', delta: 0 },
+          { name: 'Add fries', delta: 295, theirId: '543004' }
+        ],
+        answer: 'Add fries',
+        connectionHandleAsProduct: false
+      }]
+    }
+  ]
+
+  const payload = await submit()
+
+  expect(payload.items).toEqual([
+    { menuItemID: 551997, parentID: -1, price: 3.7, quantity: 3 },
+    { menuItemID: 543106, parentID: -1, price: 9.5, quantity: 1 },
+    { menuItemID: 554633, parentID: -1, price: 6.75, quantity: 3 },
+    { menuItemID: 543004, parentID: -1, price: 2.95, quantity: 3 }
+  ])
+  const itemsTotal = payload.items.reduce((total, item) => total + Math.round(item.price * 100) * item.quantity, 0)
+  expect(itemsTotal).toBe(4970)
+  expect(payload.payments[0].amount).toBe(49.7)
+})
+
+it('splits mapped checklist deltas while keeping unmapped option prices on the parent', async () => {
+  container.payment.total = 5400
+  container.customData.cart = [{
+    productTheirId: '2481', productPrice: 2700, quantity: 2,
+    questions: [{
+      type: 'options',
+      options: [
+        { name: 'Extra', delta: 150, theirId: '556190' },
+        { name: 'Reduction', delta: -50, theirId: '556195' },
+        { name: 'Unmapped', delta: 100 },
+        { name: 'Unselected', delta: 500, theirId: '556191' }
+      ],
+      answer: ['Extra', 'Reduction', 'Unmapped']
+    }, {
+      type: 'option',
+      options: [{ name: 'Another extra', delta: 100, theirId: '556190' }],
+      answer: 'Another extra'
+    }]
+  }]
+
+  const payload = await submit()
+
+  expect(payload.items).toEqual([
+    { menuItemID: 2481, parentID: -1, price: 25, quantity: 2 },
+    { menuItemID: 556190, parentID: -1, price: 1.5, quantity: 2 },
+    { menuItemID: 556195, parentID: -1, price: -0.5, quantity: 2 },
+    { menuItemID: 556190, parentID: -1, price: 1, quantity: 2 }
+  ])
+  const itemsTotal = payload.items.reduce((total, item) => total + Math.round(item.price * 100) * item.quantity, 0)
+  expect(itemsTotal).toBe(5400)
+  expect(payload.payments[0].amount).toBe(54)
 })
 
 it('supports separate single-option deal questions and preserves repeated selections', async () => {
