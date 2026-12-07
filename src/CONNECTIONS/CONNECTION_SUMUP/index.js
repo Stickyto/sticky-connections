@@ -3,6 +3,7 @@ const { Payment } = require('openbox-entities')
 const Connection = require('../Connection')
 const makeRequest = require('./makeRequest')
 const { assert, services } = require('@stickyto/openbox-node-utils')
+const { encode } = require('html-entities')
 const VALID_THING_PASSTHROUGHS = ['None', 'Your ID', 'Name', 'Number', 'Note']
 
 async function getToken (cSubdomain, cUsername, cPassword) {
@@ -40,9 +41,9 @@ async function eventHookLogic (config, connectionContainer) {
           user,
           subject: `SumUp injection failure at "${user.name}"`,
           message: `
-<p>Event ID: ${createdEvent.id}</p>
-<p>Payment ID: ${event.paymentId}</p>
-<p>SumUp said: ${e.message}</p>
+<p>Event ID: ${encode(createdEvent.id)}</p>
+<p>Payment ID: ${encode(event.paymentId)}</p>
+<p>SumUp said: ${encode(e.message)}</p>
           `,
           to: 'dev@sticky.to'
         }
@@ -133,9 +134,9 @@ async function eventHookLogic (config, connectionContainer) {
       user,
       subject: `SumUp total mis-match at "${user.name}"`,
       message: `
-  <p>Payment total: ${payment.total}</p>
-  <p>SumUp total: ${runningTotal}</p>
-  <p>Payment ID: ${event.paymentId}</p>
+  <p>Payment total: ${encode(String(payment.total))}</p>
+  <p>SumUp total: ${encode(String(runningTotal))}</p>
+  <p>Payment ID: ${encode(event.paymentId)}</p>
       `,
       to: 'dev@sticky.to'
     }

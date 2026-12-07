@@ -1,4 +1,5 @@
-const { assert } = require('@stickyto/openbox-node-utils')
+const { assert, services } = require('@stickyto/openbox-node-utils')
+const { encode } = require('html-entities')
 const Connection = require('../Connection')
 
 function money (value) {
@@ -6,7 +7,7 @@ function money (value) {
 }
 
 async function eventHookLogic (config, connectionContainer) {
-  const { user, application, thing, payment, customData, createEvent } = connectionContainer
+  const { rdic, user, application, thing, payment, customData, createEvent } = connectionContainer
 
   if (!application) {
     return
@@ -125,7 +126,7 @@ async function eventHookLogic (config, connectionContainer) {
       }
     })
   } catch (error) {
-    createEvent({
+    const createdEvent = await createEvent({
       type: 'CONNECTION_BAD',
       userId: user.id,
       paymentId: payment.id,
@@ -135,6 +136,16 @@ async function eventHookLogic (config, connectionContainer) {
         id: 'CONNECTION_SWIFTPOS',
         message: error.message
       }
+    })
+    await services.mail.quickSend(rdic, {
+      user,
+      subject: `SwiftPOS injection failure at "${user.name}"`,
+      message: `
+<p>Event ID: ${encode(createdEvent.id)}</p>
+<p>Payment ID: ${encode(payment.id)}</p>
+<p>SwiftPOS said: ${encode(error.message)}</p>
+      `,
+      to: 'dev@sticky.to'
     })
   }
 }
