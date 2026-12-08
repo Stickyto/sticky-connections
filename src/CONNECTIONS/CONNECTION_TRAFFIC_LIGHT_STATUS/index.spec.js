@@ -75,13 +75,13 @@ describe('CONNECTION_TRAFFIC_LIGHT_STATUS incident emails', () => {
       federatedUserId: 'reporter-id',
       moreEventIds: ['87654321-incident-id']
     })
-    container.customData = { Priority: 'P2 - Medium', Description: 'Still offline', Photo: 'javascript:alert(1)' }
+    container.customData = { Priority: 'P2 - Medium', Description: 'Still offline', Photo: 'javascript:alert(1)', 'Escalation target': 'Supplier' }
 
     await connection.eventHooks.TRAFFIC_LIGHT_STATUS_INCIDENT_ESCALATE([], container)
 
     expect(quickSend).toHaveBeenCalledWith(container.rdic, expect.objectContaining({
       to: 'helpdesk@kappture.co.uk',
-      subject: '[P2] Escalated Traffic Light Status incident · Kappture',
+      subject: '[P2] Escalated to supplier Traffic Light Status incident · Kappture',
       message: expect.stringContaining('INC-87654321')
     }))
     const { message } = quickSend.mock.calls[0][1]
@@ -96,9 +96,52 @@ describe('CONNECTION_TRAFFIC_LIGHT_STATUS incident emails', () => {
     await connection.eventHooks.TRAFFIC_LIGHT_STATUS_INCIDENT_ESCALATE([], container)
 
     expect(quickSend).toHaveBeenCalledWith(container.rdic, expect.objectContaining({
-      subject: '[P0] Escalated Traffic Light Status incident · Kappture',
+      subject: '[P0] Escalated to supplier Traffic Light Status incident · Kappture',
       message: expect.stringContaining('No description supplied.')
     }))
     expect(quickSend.mock.calls[0][1].message).not.toContain('View uploaded photo')
+  })
+
+  it('emails client escalations to the saved client address without emailing the supplier', async () => {
+    container.user.customData = new CustomData({
+      'Traffic Light Status client escalation email': 'client@example.com',
+      'Traffic Light Status incident emails': ['operations@example.com', 'client@example.com']
+    })
+    container.event = new Event({
+      id: '12345678-escalation-id',
+      federatedUserId: 'reporter-id',
+      moreEventIds: ['87654321-incident-id']
+    })
+    container.customData = { Priority: 'P1', Description: 'Still offline', 'Escalation target': 'Client' }
+
+    await connection.eventHooks.TRAFFIC_LIGHT_STATUS_INCIDENT_ESCALATE([], container)
+
+    expect(quickSend.mock.calls.map(([, email]) => email.to).sort()).toEqual([
+      'client@example.com', 'operations@example.com', 'reporter@example.com'
+    ])
+    expect(quickSend).toHaveBeenCalledWith(container.rdic, expect.objectContaining({
+      to: 'client@example.com',
+      subject: '[P1] Escalated to client Traffic Light Status incident · Kappture',
+      message: expect.stringContaining('INC-87654321')
+    }))
+  })
+
+  it.each([undefined, '', 'invalid', 'one@example.com,two@example.com', ['client@example.com']])('rejects client escalations without a valid single saved email (%p)', async email => {
+    container.user.customData = new CustomData({ 'Traffic Light Status client escalation email': email })
+    container.customData = { 'Escalation target': 'Client' }
+
+    await expect(connection.eventHooks.TRAFFIC_LIGHT_STATUS_INCIDENT_ESCALATE([], container)).rejects.toThrow('Set a valid Client escalation email')
+    expect(quickSend).not.toHaveBeenCalled()
+  })
+
+  it('keeps supplier escalations separate from the configured client address', async () => {
+    container.user.customData = new CustomData({ 'Traffic Light Status client escalation email': 'client@example.com' })
+    container.customData = { 'Escalation target': 'Supplier' }
+
+    await connection.eventHooks.TRAFFIC_LIGHT_STATUS_INCIDENT_ESCALATE([], container)
+
+    expect(quickSend.mock.calls.map(([, email]) => email.to).sort()).toEqual([
+      'helpdesk@kappture.co.uk', 'reporter@example.com'
+    ])
   })
 })

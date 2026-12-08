@@ -1,5 +1,5 @@
 const Connection = require('../Connection')
-const { deserialize, isUrl, services } = require('@stickyto/openbox-node-utils')
+const { deserialize, isEmailValid, isUrl, services } = require('@stickyto/openbox-node-utils')
 const { encode } = require('html-entities')
 
 const SYSTEMS = [
@@ -96,11 +96,11 @@ const getCustomDataValue = (customData, key) => {
   return typeof customData.get === 'function' ? customData.get(key) : customData[key]
 }
 
-const sendIncidentEmail = async (rdic, { user, system, thing, event, customData, federatedUser, includeSystemEmails = false, subjectVerb = 'New' }) => {
+const sendIncidentEmail = async (rdic, { user, system, thing, event, customData, federatedUser, additionalEmails = [], subjectVerb = 'New' }) => {
   if (!system) return
   const emails = [...new Set([
-    ...user.customData.get('Traffic Light Status incident emails') || [],
-    ...(includeSystemEmails && Array.isArray(system.emails) ? system.emails : []),
+    ...getCustomDataValue(user.customData, 'Traffic Light Status incident emails') || [],
+    ...additionalEmails,
     federatedUser && federatedUser.email
   ].filter(_ => _))]
   const priority = String(getCustomDataValue(customData, 'Priority') || 'P0').slice(0, 2)
@@ -179,8 +179,18 @@ module.exports = new Connection({
     },
     'TRAFFIC_LIGHT_STATUS_INCIDENT_ESCALATE': async function (config, connectionContainer) {
       const { rdic, event, user, thing, customData } = connectionContainer
+      const target = getCustomDataValue(customData, 'Escalation target') || 'Supplier'
+      if (!['Supplier', 'Client'].includes(target)) throw new Error('Invalid incident escalation target.')
+      let additionalEmails
+      if (target === 'Client') {
+        const configuredEmail = getCustomDataValue(user.customData, 'Traffic Light Status client escalation email')
+        const clientEmail = typeof configuredEmail === 'string' ? configuredEmail.trim() : ''
+        if (!isEmailValid(clientEmail)) throw new Error('Set a valid Client escalation email in Traffic Light Status settings before escalating to the client.')
+        additionalEmails = [clientEmail]
+      }
       const systemId = thing && thing.customData.get('Traffic Light Status system')
       const system = SYSTEMS.find(_ => _.id === systemId)
+      if (!additionalEmails) additionalEmails = system && Array.isArray(system.emails) ? system.emails : []
       const whichFu = event.federatedUserId
         ? await rdic.dlGetFederatedUser({ userId: user.id, federatedUserId: event.federatedUserId })
         : undefined
@@ -191,8 +201,8 @@ module.exports = new Connection({
         event,
         customData,
         federatedUser: whichFu,
-        includeSystemEmails: true,
-        subjectVerb: 'Escalated'
+        additionalEmails,
+        subjectVerb: `Escalated to ${target.toLowerCase()}`
       })
     }
   }
