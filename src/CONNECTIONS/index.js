@@ -16,6 +16,10 @@ const CONNECTIONS = new Map([
     require('./CONNECTION_XERO')
   ],
   [
+    'CONNECTION_GOHIGHLEVEL',
+    require('./CONNECTION_GOHIGHLEVEL')
+  ],
+  [
     'CONNECTION_CB911',
     require('./CONNECTION_CB911')
   ],
