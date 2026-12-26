@@ -27,6 +27,18 @@ async function eventHookLogic (config, connectionContainer) {
     return
   }
 
+  if (customData.cart.length === 0) {
+    // PREV ASSERT: 'The bag is empty.'
+    return
+  }
+
+  let [cSubdomain, cUsername, cPassword, cVendorId, cThingPassthrough, cSendOrder] = config
+
+  if (cSendOrder !== 'Yes') {
+    // PREV ASSERT: 'Send order (Yes/No) is not set to "Yes".'
+    return
+  }
+
   function goFail(e) {
     createEvent({
       type: 'CONNECTION_BAD',
@@ -51,15 +63,11 @@ async function eventHookLogic (config, connectionContainer) {
       })
   }
 
-  let [cSubdomain, cUsername, cPassword, cVendorId, cThingPassthrough, cSendOrder] = config
   global.rdic.logger.log({}, '[CONNECTION_SUMUP]', { cSubdomain, cUsername, cPassword, cVendorId, cThingPassthrough, cSendOrder })
 
   let token
   try {
-    assert(customData.cart.length > 0, 'The bag is empty.')
-    assert(cSendOrder === 'Yes', 'Send order (Yes/No) is not set to "Yes".')
     assert(VALID_THING_PASSTHROUGHS.includes(cThingPassthrough), `Sticker passthrough is not one of (${VALID_THING_PASSTHROUGHS.join('/')})`)
-
     token = await getToken(cSubdomain, cUsername, cPassword)
   } catch (e) {
     goFail(e)
@@ -143,6 +151,13 @@ async function eventHookLogic (config, connectionContainer) {
     services.mail.quickSend(rdic, toEmail)
   }
 
+  const thePayments = []
+  if (!['GATEWAY_NOOP', 'GATEWAY_LATER'].includes(payment.gateway)) {
+    thePayments.push({
+      'method': 'CARD',
+      'amount': (runningTotal / 100).toFixed(2)
+    })
+  }
   const theJson = {
     'status': 'ACCEPTED',
     'type': 'DROPOFF',
@@ -173,12 +188,7 @@ async function eventHookLogic (config, connectionContainer) {
       phone: typeof payment.phone === 'string' && payment.phone.length > 0 ? payment.phone : undefined,
     },
     'sales_items': salesItems,
-    'payments': [
-      {
-        'method': 'CARD',
-        'amount': (runningTotal / 100).toFixed(2)
-      }
-    ]
+    'payments': thePayments
   }
 
   global.rdic.logger.log({}, '[CONNECTION_SUMUP] customData', JSON.stringify(customData, null, 2))
