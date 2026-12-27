@@ -1,14 +1,27 @@
-const { isUuid, assert, uuid } = require('@stickyto/openbox-node-utils')
+const { isUuid, assert } = require('@stickyto/openbox-node-utils')
 
 const crypto = require('node:crypto')
 
 const Connection = require('../Connection')
+const oauth = require('./oauth')
 
 const TOKEN_URL = 'https://identity.xero.com/connect/token'
 const API_BASE_URL = 'https://api.xero.com/api.xro/2.0'
 const REQUEST_TIME = 15 * 1000
 
 const tokenCache = new Map()
+const OAUTH_METHODS = ['begin', 'status', 'accounts', 'select', 'disconnect']
+const HTTP_METHODS = new Map([['oauth-start', 'POST'], ['oauth-callback', 'GET']])
+
+class Xero extends Connection {
+  getHookHttpMethod (method) {
+    return HTTP_METHODS.get(method) || super.getHookHttpMethod(method)
+  }
+
+  runEventHook (type, config, connectionContainer) {
+    return this.eventHooks[type](config, connectionContainer)
+  }
+}
 
 async function postXeroInvoicePayment ({
   configClientId,
@@ -17,34 +30,42 @@ async function postXeroInvoicePayment ({
   paymentUserPaymentId,
   paymentTotal,
   paymentCurrency,
-  paymentId
+  paymentId,
+  paymentDate = new Date().toISOString().slice(0, 10),
+  oauthContext
 }) {
-  const paymentDate = new Date().toISOString().slice(0, 10)
-
-  assertNonEmptyString(configClientId, "configClientId")
-  assertNonEmptyString(configClientSecret, "configClientSecret")
-
-  assertNonEmptyString(configAccountName, "configAccountName")
+  if (!oauthContext) {
+    assertNonEmptyString(configClientId, "configClientId")
+    assertNonEmptyString(configClientSecret, "configClientSecret")
+    assertNonEmptyString(configAccountName, "configAccountName")
+  }
   assertNonEmptyString(paymentUserPaymentId, "paymentUserPaymentId")
+  assertNonEmptyString(paymentId, "paymentId")
+  assert(Number.isSafeInteger(paymentTotal) && paymentTotal > 0, 'Payment total must be a positive integer in minor units')
 
   const amount = paymentTotal / 100
 
-  const normalizedConfigClientId = configClientId.trim()
+  const normalizedConfigClientId = oauthContext ? oauthContext.identity : configClientId.trim()
+  const tenantId = oauthContext?.tenantId
 
-  const accessToken = await getAccessToken({
+  const accessToken = oauthContext?.accessToken || await getAccessToken({
     configClientId: normalizedConfigClientId,
     configClientSecret
   })
 
-  const accountId = await resolveAccountId({
+  const accountId = oauthContext?.accountId || await resolveAccountId({
     accessToken,
     configAccountName: configAccountName.trim()
   })
 
   const invoice = await resolveInvoiceByNumber({
     accessToken,
+    tenantId,
     paymentUserPaymentId: paymentUserPaymentId.trim()
   })
+
+  const existing = await resolveExistingPayment({ accessToken, tenantId, invoice, paymentId, amount, accountId })
+  if (existing) return { paymentId: existing.PaymentID, invoiceId: invoice.InvoiceID, accountId, amount, paymentDate, paymentStatus: existing.Status }
 
   validateInvoice(invoice, {
     paymentAmount: amount,
@@ -72,6 +93,7 @@ async function postXeroInvoicePayment ({
 
   const xeroResponse = await xeroApiRequest({
     accessToken,
+    tenantId,
     url: `${API_BASE_URL}/Payments`,
     method: "POST",
     operation: "create the Xero payment",
@@ -82,6 +104,7 @@ async function postXeroInvoicePayment ({
   })
 
   const payment = extractPayment(xeroResponse)
+  assert(isUuid(payment?.PaymentID) && !payment.HasValidationErrors && String(payment.Status).toUpperCase() !== 'DELETED', 'Xero did not confirm a valid invoice payment')
 
   return {
     paymentId: payment?.PaymentID || null,
@@ -214,6 +237,7 @@ async function resolveAccountId ({
 
 async function resolveInvoiceByNumber ({
   accessToken,
+  tenantId,
   paymentUserPaymentId
 }) {
   const escapedPaymentUserPaymentId = paymentUserPaymentId
@@ -229,6 +253,7 @@ async function resolveInvoiceByNumber ({
 
   const response = await xeroApiRequest({
     accessToken,
+    tenantId,
     url: url.toString(),
     method: "GET",
     operation: `retrieve Xero invoice "${paymentUserPaymentId}"`
@@ -254,6 +279,19 @@ async function resolveInvoiceByNumber ({
   )
 
   return invoices[0]
+}
+
+async function resolveExistingPayment ({ accessToken, tenantId, invoice, paymentId, amount, accountId }) {
+  const url = new URL(`${API_BASE_URL}/Payments`)
+  const reference = paymentId.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+  url.searchParams.set('where', `Reference=="${reference}"`)
+  const response = await xeroApiRequest({ accessToken, tenantId, url: url.toString(), method: 'GET', operation: 'check for an existing Sticky payment' })
+  const matches = (response.Payments || []).filter(payment => payment.Reference === paymentId && String(payment.Status).toUpperCase() !== 'DELETED')
+  assert(matches.length <= 1, 'Multiple Xero payments already use this Sticky payment reference')
+  if (!matches.length) return null
+  const payment = matches[0]
+  assert(payment.Invoice?.InvoiceID === invoice.InvoiceID && payment.Account?.AccountID === accountId && Math.abs(Number(payment.Amount) - amount) < 0.000001 && isUuid(payment.PaymentID), 'An existing Xero payment with this reference has different invoice, account or amount details')
+  return payment
 }
 
 function validateInvoice (
@@ -304,6 +342,7 @@ function validateInvoice (
 
 async function xeroApiRequest ({
   accessToken,
+  tenantId,
   url,
   method,
   operation,
@@ -316,6 +355,7 @@ async function xeroApiRequest ({
     operation,
     headers: {
       Authorization: `Bearer ${accessToken}`,
+      ...(tenantId ? { 'Xero-tenant-id': tenantId } : {}),
       Accept: "application/json",
       ...(body === undefined
         ? {}
@@ -515,7 +555,6 @@ function createIdempotencyKey ({
   configClientId,
   paymentId
 }) {
-  return uuid()
   const digest = crypto
     .createHash("sha256")
     .update(`${configClientId}\0${paymentId}`)
@@ -533,10 +572,12 @@ function assertNonEmptyString (value, name) {
 }
 
 async function eventHookLogic (config, connectionContainer) {
-  const { event, payment, user, application, thing, createEvent, customData } = connectionContainer
+  const { rdic, payment, user, application, thing, createEvent } = connectionContainer
   const [configClientId, configClientSecret, configAccountName] = config
 
   try {
+    const oauthContext = user.customData.get('Xero authentication (server)') === 'oauth' ? await oauth.paymentContext(rdic, user) : undefined
+    const paymentDate = payment.sessionPaidAt ? new Date(payment.sessionPaidAt * 1000).toISOString().slice(0, 10) : undefined
     const r = await postXeroInvoicePayment({
       configClientId,
       configClientSecret,
@@ -544,10 +585,12 @@ async function eventHookLogic (config, connectionContainer) {
       paymentUserPaymentId: payment.userPaymentId,
       paymentTotal: payment.total,
       paymentCurrency: payment.currency,
-      paymentId: payment.id
+      paymentId: payment.id,
+      paymentDate,
+      oauthContext
     })
 
-    createEvent({
+    await createEvent({
       type: 'CONNECTION_GOOD',
       userId: user.id,
       applicationId: application ? application.id : undefined,
@@ -557,13 +600,14 @@ async function eventHookLogic (config, connectionContainer) {
         theirId: [
           `Invoice number: ${payment.userPaymentId}`,
           `Invoice ID: ${r.invoiceId}`,
+          `Payment ID: ${r.paymentId}`,
           `Account ID: ${r.accountId}`
         ]
           .join('\n\n')
       }
     })
   } catch (e) {
-    createEvent({
+    await createEvent({
       type: 'CONNECTION_BAD',
       userId: user.id,
       applicationId: application ? application.id : undefined,
@@ -573,7 +617,7 @@ async function eventHookLogic (config, connectionContainer) {
   }
 }
 
-module.exports = new Connection({
+module.exports = new Xero({
   id: 'CONNECTION_XERO',
   type: 'CONNECTION_TYPE_ERP',
   name: 'Xero',
@@ -581,6 +625,39 @@ module.exports = new Connection({
   logo: cdn => `${cdn}/connections/CONNECTION_XERO.svg`,
   configNames: ['Client ID', 'Client secret', 'Account name'],
   configDefaults: ['', '', ''],
+  crons: [{
+    id: 'oauth-keep-alive',
+    frequency: '0 4 * * 1',
+    logic: async (user, { rdic }) => {
+      if (user.customData.get('Xero authentication (server)') !== 'oauth' || !process.env.XERO_OAUTH_CLIENT_ID || !process.env.XERO_OAUTH_CLIENT_SECRET) return
+      try {
+        await oauth.paymentContext(rdic, user)
+      } catch (error) {
+        rdic.logger.error({ user }, '[Xero OAuth keep-alive]', { message: error.message })
+      }
+    }
+  }],
+  methods: {
+    ...Object.fromEntries(OAUTH_METHODS.map(method => [
+      `private--oauth-${method}`,
+      {
+        name: `Xero ${method}`,
+        private: true,
+        allowUnconfigured: true,
+        logic: ({ connectionContainer, config, body = {} }) => oauth[method]({ ...connectionContainer, config, body })
+      }
+    ])),
+    'oauth-start': {
+      name: 'Start Xero authorisation',
+      httpOnly: true,
+      logic: ({ connectionContainer, body }) => oauth.start({ ...connectionContainer, body, origin: connectionContainer.httpRequest.origin })
+    },
+    'oauth-callback': {
+      name: 'Complete Xero authorisation',
+      httpOnly: true,
+      logic: ({ connectionContainer }) => oauth.callback({ ...connectionContainer, ...connectionContainer.httpRequest })
+    }
+  },
   eventHooks: {
     'SESSION_CART_PAY': eventHookLogic
   },

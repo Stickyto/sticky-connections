@@ -9,7 +9,7 @@ module.exports = (userId, partnerName) => {
       toReturn.push({
         connectionId: _.id,
         type: ek,
-        logic: _.eventHooks[ek]
+        logic: _.runEventHook.bind(_, ek)
       })
     })
   })

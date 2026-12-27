@@ -1,24 +1,27 @@
 const { assert, getNow } = require('@stickyto/openbox-node-utils')
 const { Event, Product, ProductCategory } = require('openbox-entities')
 
-module.exports = async function connectionGo (foundConnection, method, { rdic, user, partner, body }) {
+module.exports = async function connectionGo (foundConnection, method, { rdic, user, partner, body, privateAccess, httpRequest }) {
   assert(foundConnection.isAMatch(user && user.id, partner && partner.name), `Connection ${foundConnection.id} didn't pass isAMatch()`)
 
   const foundMethod = await foundConnection.methods[method]
   assert(typeof foundMethod === 'object', `${foundConnection.name} doesn't have a method called ${method}!`)
+  assert(!foundMethod.private || (privateAccess === true && user), 'This connection method requires private authentication.')
+  assert(!foundMethod.httpOnly || httpRequest, 'This connection method requires its browser callback route.')
 
   let config = []
 
   user && (() => {
     const foundConfigWrapper = user.connections.find(c => c.id === foundConnection.id)
-    assert(typeof foundConfigWrapper === 'object', `${foundConnection.name} isn't configured for user id ${user.id} (UC=${user.connections.map(_ => _.id).join('/')})!`)
-    config = foundConfigWrapper.config
+    assert(foundConfigWrapper || foundMethod.allowUnconfigured, `${foundConnection.name} isn't configured for user id ${user.id} (UC=${user.connections.map(_ => _.id).join('/')})!`)
+    config = foundConfigWrapper ? foundConfigWrapper.config : []
   })()
 
   const connectionContainer = {
     rdic,
     user,
     partner,
+    httpRequest,
     createEvent: async function (payload, customCreatedAt) {
       const event = new Event(payload)
       if (typeof customCreatedAt === 'number') {

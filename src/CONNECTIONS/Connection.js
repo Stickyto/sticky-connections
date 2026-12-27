@@ -18,6 +18,16 @@ class Connection {
     return `${cdn}/connections/CONNECTION_UNKNOWN.svg`
   }
 
+  getHookHttpMethod (method) {
+    return 'POST'
+  }
+
+  runEventHook (type, config, connectionContainer) {
+    // Existing connectors run in the background by default. Subclasses can
+    // return their task when event creation must wait for its result.
+    this.eventHooks[type](config, connectionContainer)
+  }
+
   isAMatch (userId, partnerName) {
     if (Array.isArray(this.partnerNames)) {
       return this.partnerNames.includes(partnerName)
