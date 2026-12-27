@@ -576,7 +576,7 @@ async function eventHookLogic (config, connectionContainer) {
   const [configClientId, configClientSecret, configAccountName] = config
 
   try {
-    const oauthContext = user.customData.get('Xero authentication (server)') === 'oauth' ? await oauth.paymentContext(rdic, user) : undefined
+    const oauthContext = user.customData.get('[Connection] Xero authentication (server)') === 'oauth' ? await oauth.paymentContext(rdic, user) : undefined
     const paymentDate = payment.sessionPaidAt ? new Date(payment.sessionPaidAt * 1000).toISOString().slice(0, 10) : undefined
     const r = await postXeroInvoicePayment({
       configClientId,
@@ -629,7 +629,7 @@ module.exports = new Xero({
     id: 'oauth-keep-alive',
     frequency: '0 4 * * 1',
     logic: async (user, { rdic }) => {
-      if (user.customData.get('Xero authentication (server)') !== 'oauth' || !process.env.XERO_OAUTH_CLIENT_ID || !process.env.XERO_OAUTH_CLIENT_SECRET) return
+      if (user.customData.get('[Connection] Xero authentication (server)') !== 'oauth' || !process.env.XERO_OAUTH_CLIENT_ID || !process.env.XERO_OAUTH_CLIENT_SECRET) return
       try {
         await oauth.paymentContext(rdic, user)
       } catch (error) {

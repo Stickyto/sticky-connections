@@ -67,16 +67,18 @@ function context (rdic) {
   return { config, store: oauthStore(rdic, config) }
 }
 
-async function begin ({ rdic, user }) {
+async function begin ({ rdic, user, body = {} }) {
   const { config, store } = context(rdic)
   assert(isUuid(user?.id), 'An authenticated merchant is required.')
-  await store.ensureConfigured(user.id)
   const { dashboardUrl } = rdic.get('environment')
-  const returnUrl = new URL('/my/account/connections', dashboardUrl).toString()
+  const dashboardOrigin = new URL(dashboardUrl).origin
+  const returnUrl = new URL(body.returnUrl || '/my/account/connections', body.dashboardUrl || dashboardUrl)
+  assert(returnUrl.origin === dashboardOrigin, 'Start Xero setup from the dashboard.')
+  await store.ensureConfigured(user.id)
   const state = random()
   await store.createState({
     stateHash: hash(state), userId: user.id, redirectUri: config.redirectUri,
-    returnUrl, verifier: seal(random(), config)
+    returnUrl: returnUrl.toString(), verifier: seal(random(), config)
   })
   return { state, startUrl: config.redirectUri.replace(/oauth-callback$/, 'oauth-start') }
 }
@@ -157,7 +159,7 @@ async function status ({ rdic, user }) {
   const connection = await store.getConnection(user.id)
   return {
     available: true,
-    connected: user.customData.get('Xero authentication (server)') === 'oauth' && Boolean(connection?.tenant_id && connection?.account_id),
+    connected: user.customData.get('[Connection] Xero authentication (server)') === 'oauth' && Boolean(connection?.tenant_id && connection?.account_id),
     tenantId: connection?.tenant_id, tenantName: connection?.tenant_name,
     accountId: connection?.account_id, accountName: connection?.account_name,
     tenants: connection?.pending_subject_id ? connection.pending_tenants : connection?.tenant_id
@@ -205,7 +207,7 @@ async function select ({ rdic, user, body }) {
 
 async function disconnect ({ rdic, user }) {
   if (!process.env.XERO_OAUTH_CLIENT_ID || !process.env.XERO_OAUTH_CLIENT_SECRET) {
-    assert(user.customData.get('Xero authentication (server)') !== 'oauth', 'Restore the shared Xero app credentials before disconnecting.')
+    assert(user.customData.get('[Connection] Xero authentication (server)') !== 'oauth', 'Restore the shared Xero app credentials before disconnecting.')
     return { connected: false }
   }
   const { store } = context(rdic)

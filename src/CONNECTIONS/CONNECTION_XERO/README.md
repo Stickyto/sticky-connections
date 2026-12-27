@@ -16,14 +16,15 @@ existing User's `customData` using `.get()`, `.set()` for ordinary fields, and
 
 Keys are flat and visible in the dashboard for debugging:
 
-- `Xero authentication`
-- `Xero connection status`
-- `Xero organisation ID`
-- `Xero organisation name`
-- `Xero account ID`
-- `Xero account name`
+- `[Connection] Xero authentication`
+- `[Connection] Xero connection status`
+- `[Connection] Xero organisation ID`
+- `[Connection] Xero organisation name`
+- `[Connection] Xero account ID`
+- `[Connection] Xero account name`
 
-OAuth records use full keys containing the app ID and record identity, ending
+OAuth records also start with `[Connection] Xero ` and use full keys containing
+the app ID and record identity, ending
 in ` (server)`. These keys remain visible. `UserCustomData` preserves them during
 normal patches, sets and clears; only `.patchConnection()` can change them.
 Tokens and callback records use authenticated encryption

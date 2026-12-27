@@ -7,7 +7,7 @@ class ConnectionStore {
   }
 
   key (label) {
-    return `${this.name} ${label}`
+    return `[Connection] ${this.name} ${label}`
   }
 
   query (...args) {

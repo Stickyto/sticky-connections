@@ -16,6 +16,7 @@ const state = 'a'.repeat(43)
 const browser = 'b'.repeat(43)
 const hash = value => createHash('sha256').update(value).digest('hex')
 const cookies = `sticky_xero_${hash(state).slice(0, 16)}=${browser}`
+const dashboardReturnUrl = 'https://dashboard.sticky.to/my/account/connections?userPrivateKey=private-test&userPublicKey=public-test&view=payments#xero'
 let store, rdic, config, savedState
 
 beforeEach(() => {
@@ -67,6 +68,37 @@ it('binds the dashboard POST to a browser cookie and requests granular scopes wi
   expect(result.cookie).toContain('HttpOnly; SameSite=Lax; Max-Age=600; Secure')
 })
 
+it('requires the configured dashboard origin with the ngrok API too', async () => {
+  const environment = { apiUrl: 'https://test.eu.ngrok.io', dashboardUrl: 'https://dashboard-test.eu.ngrok.io' }
+  rdic.get = key => key === 'NODE_ENV' ? 'ngrok' : environment
+  const returnUrl = `${environment.dashboardUrl}/my/account/connections?userPrivateKey=private-test`
+  await oauth.begin({ rdic, user: { id: userId }, body: { returnUrl } })
+  expect(store.createState).toHaveBeenCalledWith(expect.objectContaining({ returnUrl }))
+  await expect(oauth.begin({ rdic, user: { id: userId }, body: { returnUrl: 'http://localhost:3003/my/account/connections' } })).rejects.toThrow('from the dashboard')
+})
+
+it('rejects the local dashboard in production before changing connection state', async () => {
+  await expect(oauth.begin({ rdic, user: { id: userId }, body: { dashboardUrl: 'http://localhost:3003' } })).rejects.toThrow('from the dashboard')
+  expect(store.ensureConfigured).not.toHaveBeenCalled()
+  expect(store.createState).not.toHaveBeenCalled()
+})
+
+it('saves the full frontend return URL and validates its origin', async () => {
+  const result = await oauth.begin({ rdic, user: { id: userId }, body: { returnUrl: dashboardReturnUrl } })
+  expect(store.createState).toHaveBeenCalledWith(expect.objectContaining({ returnUrl: dashboardReturnUrl }))
+  expect(JSON.stringify(result)).not.toContain('private-test')
+  await expect(oauth.begin({ rdic, user: { id: userId }, body: { returnUrl: 'https://unrelated.example/my/account/connections' } })).rejects.toThrow('from the dashboard')
+})
+
+it.each(['cancelled', 'error'])('preserves frontend credentials and hash when authorisation ends with %s', async outcome => {
+  savedState.return_url = dashboardReturnUrl
+  const query = outcome === 'cancelled' ? { state, error: 'access_denied' } : { state }
+  const result = await oauth.callback({ rdic, query, cookies })
+  const expected = new URL(dashboardReturnUrl)
+  expected.searchParams.set('xero', outcome)
+  expect(result.redirectUrl).toBe(expected.toString())
+})
+
 it('rejects callbacks without the initiating browser or with replayed state before exchanging codes', async () => {
   await expect(oauth.callback({ rdic, query: { state, code: 'code' } })).rejects.toThrow('this browser')
   expect(store.consumeState).not.toHaveBeenCalled()
@@ -83,6 +115,7 @@ it('handles declined consent without changing any merchant connection', async ()
 })
 
 it('stores encrypted tokens and only offers organisations authorised in this flow', async () => {
+  savedState.return_url = dashboardReturnUrl
   const token = `header.${Buffer.from(JSON.stringify({ xero_userid: subject, authentication_event_id: eventId })).toString('base64url')}.signature`
   respond({ access_token: token, refresh_token: 'refresh-secret', expires_in: 1800 })
   respond([
@@ -90,7 +123,9 @@ it('stores encrypted tokens and only offers organisations authorised in this flo
     { id: connectionId, tenantId: subject, tenantName: 'Other client', tenantType: 'ORGANISATION', authEventId: subject }
   ])
   const result = await oauth.callback({ rdic, query: { state, code: 'code' }, cookies })
-  expect(result.redirectUrl).toContain('xero=authorised')
+  const expected = new URL(dashboardReturnUrl)
+  expected.searchParams.set('xero', 'authorised')
+  expect(result.redirectUrl).toBe(expected.toString())
   expect(store.savePending).toHaveBeenCalledWith(userId, subject, [{ id: connectionId, tenantId, tenantName: 'Demo' }])
   const encrypted = store.saveGrant.mock.calls[0][1]
   expect(encrypted).not.toContain('refresh-secret')

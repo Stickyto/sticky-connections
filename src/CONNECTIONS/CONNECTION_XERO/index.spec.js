@@ -43,7 +43,7 @@ it('keeps Custom Connections on client credentials without touching OAuth storag
 })
 
 it('uses the selected OAuth tenant on every accounting call and a stable idempotency key', async () => {
-  container.user.customData.patchConnection({ 'Xero authentication (server)': 'oauth' })
+  container.user.customData.patchConnection({ '[Connection] Xero authentication (server)': 'oauth' })
   await connection.eventHooks.SESSION_CART_PAY(['', '', ''], container)
   await connection.eventHooks.SESSION_CART_PAY(['', '', ''], container)
   expect(fetch.mock.calls.every(([, options]) => options.headers['Xero-tenant-id'] === tenantId)).toBe(true)
@@ -53,7 +53,7 @@ it('uses the selected OAuth tenant on every accounting call and a stable idempot
 })
 
 it('recognises a previously posted payment even after the invoice has become paid', async () => {
-  container.user.customData.patchConnection({ 'Xero authentication (server)': 'oauth' })
+  container.user.customData.patchConnection({ '[Connection] Xero authentication (server)': 'oauth' })
   invoice.Status = 'PAID'
   invoice.AmountDue = 0
   existing = [{ ...payment, Reference: paymentId, Invoice: { InvoiceID: invoiceId }, Account: { AccountID: accountId }, Amount: 20 }]
@@ -63,7 +63,7 @@ it('recognises a previously posted payment even after the invoice has become pai
 })
 
 it('does not fall back to legacy credentials when shared authorisation fails', async () => {
-  container.user.customData.patchConnection({ 'Xero authentication (server)': 'oauth' })
+  container.user.customData.patchConnection({ '[Connection] Xero authentication (server)': 'oauth' })
   oauth.paymentContext.mockRejectedValue(new Error('Connect to Xero again'))
   await connection.eventHooks.SESSION_CART_PAY(['legacy-client', 'legacy-secret', 'Bank'], container)
   expect(fetch).not.toHaveBeenCalled()
@@ -71,7 +71,7 @@ it('does not fall back to legacy credentials when shared authorisation fails', a
 })
 
 it('does not report success for a response without a confirmed Xero payment', async () => {
-  container.user.customData.patchConnection({ 'Xero authentication (server)': 'oauth' })
+  container.user.customData.patchConnection({ '[Connection] Xero authentication (server)': 'oauth' })
   payment = { HasValidationErrors: true }
   await connection.eventHooks.SESSION_CART_PAY(['', '', ''], container)
   expect(container.createEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'CONNECTION_BAD' }))
