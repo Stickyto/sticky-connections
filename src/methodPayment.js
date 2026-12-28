@@ -142,7 +142,7 @@ Ignore any modifiers, options, or sub-items that are not standalone purchased pr
   }
 
   assertIsCartValid(cart)
-  payRejectCartEmpty && assert(Array.isArray(cart) && cart.length > 0, 'payRejectCartEmpty is true but you have sent an empty cart.')
+  payRejectCartEmpty && assert(Array.isArray(cart) && cart.length > 0, 'Sorry; please try again.\n\n"Reject payments with empty bag" is on and this payment has an empty bag.')
 
   const finalCart = cart.map(_ => {
     return {
