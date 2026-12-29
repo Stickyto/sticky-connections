@@ -9,6 +9,16 @@ const SYSTEMS = [
     color: '#e72077',
     sla: 1200,
     emails: [
+      // 'swiftpos.possupport@oolio.com'
+      'swiftpos@sticky.to'
+    ]
+  },
+  {
+    id: 'SWIFTPOS',
+    name: 'Swiftpos',
+    color: '#673ab6',
+    sla: 1200,
+    emails: [
       'helpdesk@kappture.co.uk'
     ]
   },
